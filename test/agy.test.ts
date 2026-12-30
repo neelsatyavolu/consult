@@ -26,7 +26,7 @@ describe("agy adapter", () => {
       expect(settings).toEqual({
         toolPermission: "request-review",
         permissions: {
-          allow: [],
+          allow: ["read_file(*)"],
           deny: ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "download_url(*)", "execute_url(*)"],
         },
       });
@@ -35,10 +35,18 @@ describe("agy adapter", () => {
   });
 
   it("resumes a conversation and passes model and effort", () => {
-    const inv = agy.build({ ...base, sessionId: "cid", model: "gemini-3.1-pro-high", effort: "low" }, "P", []);
+    const inv = agy.build({ ...base, sessionId: "cid", model: "gemini-4-neon", effort: "low" }, "P", []);
     expect(valueAfter(inv.args, "--conversation")).toBe("cid");
-    expect(valueAfter(inv.args, "--model")).toBe("gemini-3.1-pro-high");
+    expect(valueAfter(inv.args, "--model")).toBe("gemini-4-neon");
     expect(valueAfter(inv.args, "--effort")).toBe("low");
+  });
+
+  it("lets effort replace the level in a model id, which agy refuses as a conflict", () => {
+    const args = (model: string, effort?: "low") => agy.build({ ...base, model, ...(effort ? { effort } : {}) }, "P", []).args;
+    expect(valueAfter(args("gemini-4-neon-xhigh", "low"), "--model")).toBe("gemini-4-neon");
+    expect(valueAfter(args("gemini-4-neon-xhigh", "low"), "--effort")).toBe("low");
+    expect(valueAfter(args("gemini-4-neon-xhigh"), "--model")).toBe("gemini-4-neon-xhigh");
+    expect(valueAfter(args("gemini-pro-orchestrator", "low"), "--model")).toBe("gemini-pro-orchestrator");
   });
 
   it("cannot fork live sessions", () => {
@@ -60,6 +68,21 @@ describe("agy adapter", () => {
       result: { conversation_id: "c", status: "SUCCESS", response: "", denied_actions: [{ action: "command", display_name: "RunCommand" }] },
     });
     expect(() => agy.parse(out)).toThrow(/denied: command/);
+  });
+
+  const text = (delta: string) => JSON.stringify({ event: "step_update", step_update: { step_type: "agent_response", state: "DONE", text_delta: delta } });
+  const refused = JSON.stringify({ event: "step_update", step_update: { step_type: "tool", state: "ERROR", tool_name: "read_file", tool_info: { error: { message: "user denied permission for read_file(/repo/.env)" } } } });
+  const deniedResult = (response: string) =>
+    JSON.stringify({ event: "result", result: { conversation_id: "c", status: "SUCCESS", response, denied_actions: [{ action: "read_file" }] } });
+
+  it("refuses the progress note agy reports as its answer when a permission question ended the turn", () => {
+    const out = [text("I'm going to read the files.\n"), refused, deniedResult("I'm going to read the files.\n")].join("\n");
+    expect(() => agy.parse(out)).toThrow(/stopped before finishing.*read_file/);
+  });
+
+  it("keeps an answer agy wrote after a denied action", () => {
+    const out = [text("Reading.\n"), refused, text("answer"), deniedResult("Reading.\nanswer")].join("\n");
+    expect(agy.parse(out).answer).toBe("Reading.\nanswer");
   });
 
   it("throws when there is no result", () => {

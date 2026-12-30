@@ -149,7 +149,7 @@ export function createServer({
       inputSchema: {
         agent: z.enum(AGENTS).describe("Which CLI to consult"),
         question: questionSchema,
-        model: z.string().optional().describe("Model for that CLI, e.g. gpt-6-astra, opus, grok-4.7, gemini-3.1-pro-high. Omit for the CLI's default; list_agents shows options"),
+        model: z.string().optional().describe("Model for that CLI, e.g. gpt-6-astra, opus, grok-4.7, gemini-4-neon. Omit for the CLI's default; list_agents shows options"),
         effort: effortSchema,
         session_id: z.string().regex(SESSION_ID_PATTERN).optional().describe("session_id from an earlier reply, to ask a follow-up"),
         cwd: cwdSchema,

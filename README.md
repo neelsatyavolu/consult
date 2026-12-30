@@ -60,7 +60,7 @@ To pin to a specific build instead of following `@latest`, install globally with
 **`ask_agent`** `{agent, question, model?, effort?, session_id?, cwd?}` returns `{agent, answer, session_id, model?, duration_ms}`.
 
 - `agent`: `claude`, `codex`, `grok` or `agy` (Antigravity, Gemini models).
-- `model`: passed through to that CLI (`opus`, `gpt-6-astra`, `grok-4.7`, `gemini-3.1-pro-high`, …). Omit it to use the CLI's default.
+- `model`: passed through to that CLI (`opus`, `gpt-6-astra`, `grok-4.7`, `gemini-4-neon`, …). Omit it to use the CLI's default. For agy, `effort` replaces a level in the model id: `gemini-4-neon-high` with `effort: "low"` runs Gemini Neon at low.
 - `effort`: `low`, `medium` or `high`.
 - `session_id`: continues an earlier conversation with the same advisor.
 - `cwd`: the directory the advisor can read. Defaults to the directory the host agent started the server in, which is normally its repo.
@@ -192,19 +192,21 @@ Every advisor runs headless and read-only, and can't use MCP servers. So an advi
 agy has no flags that remove tools (`--mode plan` and `--sandbox` leave write, shell, browser and MCP tools on). It does have `--settings`, which overrides `settings.json` for one session, and permission deny rules, which win over `toolPermission`, allow rules and hooks that approve a tool call. So every call passes:
 
 ```json
-{"toolPermission": "request-review", "permissions": {"allow": [], "deny": ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "download_url(*)", "execute_url(*)"]}}
+{"toolPermission": "request-review", "permissions": {"allow": ["read_file(*)"], "deny": ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "download_url(*)", "execute_url(*)"]}}
 ```
 
 This denies shell commands and the Python that `run_workflow` runs, file writes and edits, every MCP tool (including plugin servers), and URL reads, downloads and opens. Subagents inherit it. The browser needs the `/browser` slash command, which `--disable-slash-commands` turns off. It doesn't depend on your own agy config: `always-proceed`, allow rules, MCP servers and plugins can stay as they are. MCP servers still start, but agy can't call their tools, and your global hooks still run their commands. `request-review` alone isn't enough: headless agy still writes files in the workspace under it.
 
+Reads are allowed outright, so agy can read outside `cwd` and files such as `.git` and `.env`, as codex can. Otherwise agy asks before reading those, and with nobody to answer it ends the turn and reports its last progress note as the answer. If agy still stops on a denied action, consult reports an error instead of that note.
+
 consult also refuses to run agy:
 
-- older than 1.5.14, the version these rules were first checked against (they were rechecked on 1.5.15);
+- older than 1.5.14, the version these rules were first checked against (they were rechecked on 1.5.15 and 1.6.6);
 - where the repository has agy hooks or plugins: `hooks.json`, `plugins.json` or `plugins/` in a `.agents`, `.agent`, `_agents` or `_agent` directory from `cwd` up to the repository root. `--settings` can't switch hooks off, and a repository's hooks would run its commands. Skills, rules and workflows there are fine.
 
 Your own global hooks in `~/.gemini/config/hooks.json` still run, but can't approve past the deny rules. A `PreToolUse` hook that prints `{}` makes agy deny every tool, reads included; when no read gets through, consult reports the hook rather than an answer written blind. A hook should print nothing to leave the decision to agy.
 
-agy is told it is read-only and to avoid `schedule` and background waits, which would hold a headless turn open until the timeout. Its web search tool is not blocked, so search queries go to Google, the same provider that already receives the question. agy can't fork sessions, so it has no live sessions or task dispatch. Resume with `session_id` works through `--conversation`, but agy starts a new conversation if the id is unknown; the reply's `session_id` then differs from the one you passed.
+agy 1.6 gives the model no tool to list or search directories without a shell, so name the files it should read in the question. agy is told it is read-only and to avoid `schedule` and background waits, which would hold a headless turn open until the timeout. Its web search tool is not blocked, so search queries go to Google, the same provider that already receives the question. agy can't fork sessions, so it has no live sessions or task dispatch. Resume with `session_id` works through `--conversation`, but agy starts a new conversation if the id is unknown; the reply's `session_id` then differs from the one you passed.
 
 `ask_session` copies use the same flags, plus `--resume <id> --fork-session` (claude, grok) or `exec fork <id>` (codex), so the live session's own transcript is only read.
 

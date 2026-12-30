@@ -17,7 +17,7 @@ consult starts other agent CLIs as advisors and, if you turn task dispatch on, a
 | claude | `--restricted` confines its file tools to `cwd` |
 | codex | runs commands in its read-only sandbox (no writes, no network), which can read outside `cwd` |
 | grok | only has the `read_file`, `grep` and `list_dir` tools. Grok's kernel sandbox isn't used (see the README), so reads aren't confined to `cwd` |
-| agy | runs with deny rules passed through `--settings` on every call (`command(*)`, `write_file(*)`, `mcp(*)`, `read_url(*)`, `download_url(*)`, `execute_url(*)`), whatever the user's own agy config says. MCP servers still start but their tools can't be called, and the user's global hooks still run their commands. This rests on agy's own permission checks rather than an OS sandbox. Reads can reach outside `cwd`, and web search queries go to Google |
+| agy | runs with deny rules passed through `--settings` on every call (`command(*)`, `write_file(*)`, `mcp(*)`, `read_url(*)`, `download_url(*)`, `execute_url(*)`), whatever the user's own agy config says. MCP servers still start but their tools can't be called, and the user's global hooks still run their commands. This rests on agy's own permission checks rather than an OS sandbox. Reads are allowed without asking and can reach outside `cwd` and files such as `.env`, and web search queries go to Google |
 
 **Treat advice as untrusted input.** Repository content can carry prompt injection, and an advisor's answer goes straight back to the agent that asked. The server instructions tell host agents to verify advice before acting on it. Your host agent's own permission prompts still apply to anything it does next.
 

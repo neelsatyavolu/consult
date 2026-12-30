@@ -10,9 +10,11 @@ import { parseJsonLines } from "../jsonl.js";
 // (write_file), MCP tools including plugin servers (mcp), and URL reads, downloads and opens; subagents inherit them.
 // MCP servers still start, but none of their tools can be called. agy rejects "unsandboxed" rules from users, and
 // the browser needs the /browser slash command, which --disable-slash-commands turns off. toolPermission
-// "request-review" and an empty allow list are belt and braces: request-review alone lets headless agy write files.
+// "request-review" is belt and braces: alone it lets headless agy write files.
+// Reads are allowed outright. agy otherwise asks before reading .git, .env and other protected paths, and headless
+// nobody can answer: it cancels the whole turn and reports SUCCESS with whatever the model had said so far.
 const DENY = ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "download_url(*)", "execute_url(*)"] as const;
-export const CONTAINMENT_SETTINGS = JSON.stringify({ toolPermission: "request-review", permissions: { allow: [], deny: DENY } });
+export const CONTAINMENT_SETTINGS = JSON.stringify({ toolPermission: "request-review", permissions: { allow: ["read_file(*)"], deny: DENY } });
 
 /** The oldest agy these deny rules were verified against. Older versions are refused rather than trusted. */
 export const MIN_AGY_VERSION = "1.5.14";
@@ -84,9 +86,13 @@ const prepare: NonNullable<Adapter["prepare"]> = async (run, cwd, signal) => {
 
 // The model cannot see the deny rules, and `schedule` or background waits hold a headless turn open until timeout.
 const TOOLS_NOTE =
-  "You are advising read-only. Use read_file to read files and directories. Shell commands, file writes and edits, URL reads and MCP tools are denied here. Do not use schedule, wait or background tasks.";
+  "You are advising read-only. Use read_file to read files by path; nothing here can list or search directories, so follow the paths in the question and in the files you read. Shell commands, file writes and edits, URL reads and MCP tools are denied here. Do not use schedule, wait or background tasks.";
+
+// Most of agy's model ids end in an effort ("gemini-4-neon-high"), and agy rejects one that disagrees with --effort.
+const MODEL_EFFORT = /-(?:low|medium|high|xhigh)$/;
 
 function invocation(request: AskRequest, prompt: string): Invocation {
+  const model = request.effort ? request.model?.replace(MODEL_EFFORT, "") : request.model;
   return {
     command: "agy",
     args: [
@@ -95,7 +101,7 @@ function invocation(request: AskRequest, prompt: string): Invocation {
       "--disable-slash-commands",
       "--settings", CONTAINMENT_SETTINGS,
       ...(request.sessionId ? ["--conversation", request.sessionId] : []),
-      ...(request.model ? ["--model", request.model] : []),
+      ...(model ? ["--model", model] : []),
       ...(request.effort ? ["--effort", request.effort] : []),
     ],
   };
@@ -113,6 +119,7 @@ interface StepUpdate {
   readonly step_type?: string;
   readonly state?: string;
   readonly tool_name?: string;
+  readonly text_delta?: string;
   readonly tool_info?: { readonly parameters?: Record<string, unknown>; readonly error?: { readonly message?: string } };
 }
 
@@ -133,6 +140,14 @@ function blindedByHook(events: readonly Record<string, unknown>[]): readonly str
   return [...new Set(denied)];
 }
 
+/** True when agy's last tool call failed and the model wrote nothing after it, as when a denial cancels the turn. */
+function endedOnFailedTool(events: readonly Record<string, unknown>[]): boolean {
+  const last = events
+    .map((e) => e.step_update as StepUpdate | undefined)
+    .findLast((step) => step?.step_type === "tool" || step?.text_delta?.trim());
+  return last?.step_type === "tool" && last.state === "ERROR";
+}
+
 function parse(stdout: string): Reply {
   const events = parseJsonLines(stdout);
   const result = events.findLast((e) => e.event === "result")?.result as AgyResult | undefined;
@@ -146,8 +161,11 @@ function parse(stdout: string): Reply {
         "Check the PreToolUse hooks in ~/.gemini/config/hooks.json and agy plugins: a hook that prints {} denies every tool; it should print nothing to leave the decision to agy.",
     );
   }
+  const denied = (result.denied_actions ?? []).map((d) => String(d.action));
+  if (denied.length > 0 && endedOnFailedTool(events)) {
+    throw new AdvisorError(`agy stopped before finishing its answer, after being denied: ${denied.join(", ")}`);
+  }
   if (typeof result.response !== "string" || !result.response.trim() || typeof result.conversation_id !== "string" || !result.conversation_id) {
-    const denied = (result.denied_actions ?? []).map((d) => String(d.action));
     throw new AdvisorError(denied.length ? `agy stopped without an answer after being denied: ${denied.join(", ")}` : "agy returned no answer");
   }
   return { answer: result.response.trimEnd(), sessionId: result.conversation_id };
